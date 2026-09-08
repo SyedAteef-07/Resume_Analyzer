@@ -1,11 +1,12 @@
 from fastapi import FastAPI
 from pydantic import BaseModel
 from sentence_transformers import SentenceTransformer
-from typing import List
+from sklearn.metrics.pairwise import cosine_similarity
+import re
 
 
 # ==========================================
-# Create FastAPI application
+# FastAPI Application
 # ==========================================
 
 app = FastAPI(
@@ -15,20 +16,23 @@ app = FastAPI(
 
 
 # ==========================================
-# Load Hugging Face sentence transformer
+# Load AI Model
 # ==========================================
 
+print("========================================")
 print("Loading AI model...")
+print("========================================")
 
 model = SentenceTransformer(
     "sentence-transformers/all-MiniLM-L6-v2"
 )
 
 print("AI model loaded successfully!")
+print("========================================")
 
 
 # ==========================================
-# Request structure
+# Request Model
 # ==========================================
 
 class AnalysisRequest(BaseModel):
@@ -39,7 +43,7 @@ class AnalysisRequest(BaseModel):
 
 
 # ==========================================
-# Health check
+# Health Check
 # ==========================================
 
 @app.get("/")
@@ -52,454 +56,437 @@ def home():
 
 
 # ==========================================
-# Helper: Find important keywords
+# Split Text Into Sentences
 # ==========================================
 
-def find_keywords(text: str):
+def split_into_sentences(text):
 
-    text = text.lower()
+    text = re.sub(r"\s+", " ", text)
 
-    common_skills = [
+    sentences = re.split(
+        r"(?<=[.!?])\s+",
+        text
+    )
 
-        "java",
-        "python",
-        "c",
-        "c++",
-        "c#",
-        "javascript",
-        "typescript",
-
-        "react",
-        "next.js",
-        "node.js",
-        "express",
-
-        "html",
-        "css",
-        "tailwind",
-
-        "sql",
-        "mysql",
-        "postgresql",
-        "mongodb",
-
-        "firebase",
-
-        "flutter",
-        "dart",
-
-        "spring boot",
-
-        "rest api",
-        "api",
-
-        "git",
-        "github",
-
-        "docker",
-
-        "aws",
-        "azure",
-
-        "kubernetes",
-
-        "machine learning",
-        "deep learning",
-        "artificial intelligence",
-        "nlp",
-
-        "data structures",
-        "algorithms",
-
-        "communication",
-        "leadership",
-
-        "problem solving",
-
-        "teamwork",
-
-        "agile",
-        "scrum"
+    sentences = [
+        sentence.strip()
+        for sentence in sentences
+        if len(sentence.strip()) > 20
     ]
 
-    found = []
-
-    for skill in common_skills:
-
-        if skill.lower() in text:
-
-            found.append(skill)
-
-    return found
+    return sentences
 
 
 # ==========================================
-# Generate strengths
+# Extract Job Requirements
 # ==========================================
 
-def generate_strengths(
-    resume_skills,
-    matched_skills,
-    semantic_score
-):
+def extract_requirements(job_description):
 
-    strengths = []
+    lines = job_description.split("\n")
 
+    requirements = []
 
-    # Semantic strength
+    for line in lines:
 
-    if semantic_score >= 80:
+        line = line.strip()
 
-        strengths.append(
-            "Your resume has a strong semantic match with the job description."
+        line = re.sub(
+            r"^[\-\•\*\d\.\)\s]+",
+            "",
+            line
+        ).strip()
+
+        if len(line) >= 20:
+
+            requirements.append(line)
+
+    # If job description isn't formatted
+    # using separate lines, use sentences
+
+    if len(requirements) < 2:
+
+        requirements = split_into_sentences(
+            job_description
         )
 
-    elif semantic_score >= 60:
+    # Remove duplicates
 
-        strengths.append(
-            "Your resume has a good overall relevance to the job description."
+    unique_requirements = []
+
+    for requirement in requirements:
+
+        if requirement not in unique_requirements:
+
+            unique_requirements.append(
+                requirement
+            )
+
+    return unique_requirements
+
+
+# ==========================================
+# Semantic Requirement Analysis
+# ==========================================
+
+def semantic_requirement_analysis(
+    resume_text,
+    job_description
+):
+
+    resume_sentences = split_into_sentences(
+        resume_text
+    )
+
+    requirements = extract_requirements(
+        job_description
+    )
+
+    # No resume sentences
+
+    if not resume_sentences:
+
+        return {
+            "semanticScore": 0,
+            "matchedRequirements": [],
+            "partialMatches": [],
+            "improvementAreas": [],
+            "recommendations": []
+        }
+
+    # No job requirements
+
+    if not requirements:
+
+        return {
+            "semanticScore": 0,
+            "matchedRequirements": [],
+            "partialMatches": [],
+            "improvementAreas": [],
+            "recommendations": []
+        }
+
+
+    # ======================================
+    # Generate Embeddings
+    # ======================================
+
+    resume_embeddings = model.encode(
+        resume_sentences
+    )
+
+    requirement_embeddings = model.encode(
+        requirements
+    )
+
+
+    matched_requirements = []
+
+    partial_matches = []
+
+    improvement_areas = []
+
+    similarity_scores = []
+
+
+    # ======================================
+    # Compare Requirements With Resume
+    # ======================================
+
+    for index, requirement in enumerate(
+        requirements
+    ):
+
+        requirement_embedding = (
+            requirement_embeddings[index]
+        )
+
+        similarities = cosine_similarity(
+            [requirement_embedding],
+            resume_embeddings
+        )[0]
+
+        best_index = similarities.argmax()
+
+        best_score = float(
+            similarities[best_index]
+        )
+
+        similarity_scores.append(
+            best_score
+        )
+
+
+        # ==================================
+        # Strong Match
+        # ==================================
+
+        if best_score >= 0.65:
+
+            matched_requirements.append({
+
+                "requirement": requirement,
+
+                "resumeEvidence":
+                    resume_sentences[best_index],
+
+                "similarity":
+                    round(best_score * 100)
+
+            })
+
+
+        # ==================================
+        # Partial Match
+        # ==================================
+
+        elif best_score >= 0.45:
+
+            partial_matches.append({
+
+                "requirement": requirement,
+
+                "resumeEvidence":
+                    resume_sentences[best_index],
+
+                "similarity":
+                    round(best_score * 100)
+
+            })
+
+
+        # ==================================
+        # Weak / Missing
+        # ==================================
+
+        else:
+
+            improvement_areas.append(
+                requirement
+            )
+
+
+    # ======================================
+    # Calculate Semantic Score
+    # ======================================
+
+    if similarity_scores:
+
+        semantic_score = round(
+            (
+                sum(similarity_scores)
+                /
+                len(similarity_scores)
+            ) * 100
         )
 
     else:
 
-        strengths.append(
-            "Your resume has some relevant content, but it could be better aligned with the job."
-        )
+        semantic_score = 0
 
 
-    # Skills
-
-    if len(matched_skills) >= 5:
-
-        strengths.append(
-            "You have several technical skills that match the job requirements."
-        )
-
-    elif len(matched_skills) > 0:
-
-        strengths.append(
-            "You have some technical skills that directly match the job."
-        )
+    semantic_score = max(
+        0,
+        min(100, semantic_score)
+    )
 
 
-    # Resume skills
-
-    if len(resume_skills) >= 5:
-
-        strengths.append(
-            "Your resume demonstrates a broad technical skill set."
-        )
-
-
-    return strengths
-
-
-# ==========================================
-# Generate weaknesses
-# ==========================================
-
-def generate_weaknesses(
-    missing_skills,
-    semantic_score
-):
-
-    weaknesses = []
-
-
-    if len(missing_skills) > 0:
-
-        weaknesses.append(
-            "Some important skills mentioned in the job description are missing from your resume."
-        )
-
-
-    if semantic_score < 60:
-
-        weaknesses.append(
-            "The overall semantic similarity between your resume and the job description is relatively low."
-        )
-
-
-    if semantic_score >= 60 and semantic_score < 80:
-
-        weaknesses.append(
-            "Your resume is relevant, but it could be tailored more closely to the specific job."
-        )
-
-
-    if len(weaknesses) == 0:
-
-        weaknesses.append(
-            "No major weaknesses were detected from the available analysis."
-        )
-
-
-    return weaknesses
-
-
-# ==========================================
-# Generate recommendations
-# ==========================================
-
-def generate_recommendations(
-    missing_skills,
-    semantic_score,
-    matched_skills
-):
+    # ======================================
+    # Recommendations
+    # ======================================
 
     recommendations = []
 
 
-    # Missing skills
-
-    if len(missing_skills) > 0:
-
-        skills_text = ", ".join(
-            missing_skills[:8]
-        )
+    if improvement_areas:
 
         recommendations.append(
-            f"Consider highlighting relevant experience with: {skills_text}, if you genuinely have that experience."
+            "Consider addressing the following "
+            "job requirements in your resume if "
+            "you have relevant experience: "
+            + ", ".join(improvement_areas[:5])
         )
 
 
-    # Semantic score
+    if partial_matches:
+
+        recommendations.append(
+            "Some requirements are only partially "
+            "represented in your resume. Consider "
+            "adding more specific project or "
+            "experience details where applicable."
+        )
+
 
     if semantic_score < 60:
 
         recommendations.append(
-            "Tailor your resume more closely to the wording and responsibilities of the job description."
+            "Your resume has limited semantic "
+            "alignment with this job description. "
+            "Consider tailoring your project and "
+            "experience descriptions to better "
+            "reflect the responsibilities of the role."
         )
-
 
     elif semantic_score < 80:
 
         recommendations.append(
-            "Improve alignment by adding measurable achievements and job-specific terminology where appropriate."
+            "Your resume shows reasonable semantic "
+            "alignment. Adding more specific "
+            "evidence of relevant experience could "
+            "improve the match."
         )
-
 
     else:
 
         recommendations.append(
-            "Your resume is already strongly aligned with the job. Focus on improving clarity and measurable achievements."
+            "Your resume demonstrates strong "
+            "semantic alignment with the job "
+            "description."
         )
 
 
-    # Skills
+    # ======================================
+    # Return Result
+    # ======================================
 
-    if len(matched_skills) > 0:
+    return {
 
-        recommendations.append(
-            "Move your most relevant matching technical skills toward the top of your skills section."
-        )
+        "semanticScore":
+            semantic_score,
 
+        "matchedRequirements":
+            matched_requirements,
 
-    # General recommendation
+        "partialMatches":
+            partial_matches,
 
-    recommendations.append(
-        "Use measurable results in project and experience descriptions, such as percentages, performance improvements, users served, or time saved."
-    )
+        "improvementAreas":
+            improvement_areas,
 
+        "recommendations":
+            recommendations
 
-    return recommendations
+    }
 
 
 # ==========================================
-# Generate interview questions
-# ==========================================
-
-def generate_interview_questions(
-    matched_skills,
-    missing_skills
-):
-
-    questions = []
-
-
-    # Questions from matching skills
-
-    for skill in matched_skills[:4]:
-
-        questions.append(
-            f"Be prepared to explain your practical experience with {skill}."
-        )
-
-
-    # Questions from missing skills
-
-    for skill in missing_skills[:2]:
-
-        questions.append(
-            f"If relevant to your background, be ready to discuss your understanding of {skill}."
-        )
-
-
-    # General questions
-
-    questions.append(
-        "Explain one project where you solved a difficult technical problem."
-    )
-
-    questions.append(
-        "Explain how you would design and develop a scalable application."
-    )
-
-
-    return questions
-
-
-# ==========================================
-# Semantic similarity endpoint
+# Analyze Endpoint
 # ==========================================
 
 @app.post("/analyze")
 def analyze(request: AnalysisRequest):
 
+    print("")
+    print("========================================")
+    print("NEW NLP ANALYSIS REQUEST")
+    print("========================================")
 
-    # ======================================
-    # Convert text into embeddings
-    # ======================================
 
-    resume_embedding = model.encode(
-        request.resumeText
-    )
+    result = semantic_requirement_analysis(
 
-    job_embedding = model.encode(
+        request.resumeText,
+
         request.jobDescription
+
     )
 
 
     # ======================================
-    # Calculate cosine similarity
+    # Console Output
     # ======================================
 
-    similarity = model.similarity(
-        resume_embedding,
-        job_embedding
+    print("")
+    print("----------------------------------------")
+    print("SEMANTIC SCORE")
+    print("----------------------------------------")
+
+    print(
+        result["semanticScore"],
+        "%"
     )
 
 
-    # ======================================
-    # Convert similarity to number
-    # ======================================
+    print("")
+    print("----------------------------------------")
+    print("MATCHED REQUIREMENTS")
+    print("----------------------------------------")
 
-    similarity_score = float(
-        similarity.item()
-    )
+    for item in result["matchedRequirements"]:
 
-
-    # ======================================
-    # Convert 0-1 to percentage
-    # ======================================
-
-    semantic_score = round(
-        similarity_score * 100
-    )
-
-
-    # ======================================
-    # Keep score between 0 and 100
-    # ======================================
-
-    semantic_score = max(
-        0,
-        min(
-            100,
-            semantic_score
+        print(
+            "✓",
+            item["requirement"]
         )
-    )
+
+        print(
+            "  Evidence:",
+            item["resumeEvidence"]
+        )
+
+        print(
+            "  Similarity:",
+            item["similarity"],
+            "%"
+        )
+
+
+    print("")
+    print("----------------------------------------")
+    print("PARTIAL MATCHES")
+    print("----------------------------------------")
+
+    for item in result["partialMatches"]:
+
+        print(
+            "~",
+            item["requirement"]
+        )
+
+        print(
+            "  Evidence:",
+            item["resumeEvidence"]
+        )
+
+        print(
+            "  Similarity:",
+            item["similarity"],
+            "%"
+        )
+
+
+    print("")
+    print("----------------------------------------")
+    print("IMPROVEMENT AREAS")
+    print("----------------------------------------")
+
+    for item in result["improvementAreas"]:
+
+        print(
+            "⚠",
+            item
+        )
+
+
+    print("")
+    print("----------------------------------------")
+    print("RECOMMENDATIONS")
+    print("----------------------------------------")
+
+    for item in result["recommendations"]:
+
+        print(
+            "•",
+            item
+        )
+
+
+    print("")
+    print("========================================")
 
 
     # ======================================
-    # Extract skills
-    # ======================================
-
-    resume_skills = find_keywords(
-        request.resumeText
-    )
-
-    job_skills = find_keywords(
-        request.jobDescription
-    )
-
-
-    # ======================================
-    # Find matched skills
-    # ======================================
-
-    matched_skills = [
-
-        skill
-
-        for skill in job_skills
-
-        if skill in resume_skills
-
-    ]
-
-
-    # ======================================
-    # Find missing skills
-    # ======================================
-
-    missing_skills = [
-
-        skill
-
-        for skill in job_skills
-
-        if skill not in resume_skills
-
-    ]
-
-
-    # ======================================
-    # Generate AI analysis
-    # ======================================
-
-    strengths = generate_strengths(
-
-        resume_skills,
-
-        matched_skills,
-
-        semantic_score
-
-    )
-
-
-    weaknesses = generate_weaknesses(
-
-        missing_skills,
-
-        semantic_score
-
-    )
-
-
-    recommendations = generate_recommendations(
-
-        missing_skills,
-
-        semantic_score,
-
-        matched_skills
-
-    )
-
-
-    interview_questions = generate_interview_questions(
-
-        matched_skills,
-
-        missing_skills
-
-    )
-
-
-    # ======================================
-    # Return complete AI analysis
+    # API Response
     # ======================================
 
     return {
@@ -507,22 +494,18 @@ def analyze(request: AnalysisRequest):
         "success": True,
 
         "semanticScore":
-            semantic_score,
+            result["semanticScore"],
 
-        "aiAnalysis": {
+        "matchedRequirements":
+            result["matchedRequirements"],
 
-            "strengths":
-                strengths,
+        "partialMatches":
+            result["partialMatches"],
 
-            "weaknesses":
-                weaknesses,
+        "improvementAreas":
+            result["improvementAreas"],
 
-            "recommendations":
-                recommendations,
+        "recommendations":
+            result["recommendations"]
 
-            "interviewQuestions":
-                interview_questions
-
-        }
-
-    }
+    }    

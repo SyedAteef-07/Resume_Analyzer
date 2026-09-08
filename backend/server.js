@@ -129,25 +129,38 @@ app.get("/api/analyses", async (req, res) => {
   try {
 
     const result = await pool.query(
+
       `SELECT id, resume_name, keyword_score, semantic_score,
               education_score, experience_score, final_score,
               recommendations, created_at
        FROM analyses
        ORDER BY created_at DESC, id DESC`
+
     );
 
+
     res.json({
+
       success: true,
+
       analyses: result.rows
+
     });
 
   } catch (error) {
 
-    console.error("Could not load analysis history:", error);
+    console.error(
+      "Could not load analysis history:",
+      error
+    );
 
     res.status(500).json({
+
       success: false,
-      message: "Could not load analysis history."
+
+      message:
+        "Could not load analysis history."
+
     });
 
   }
@@ -155,43 +168,82 @@ app.get("/api/analyses", async (req, res) => {
 });
 
 
+// =====================================================
+// GET SINGLE ANALYSIS
+// =====================================================
+
 app.get("/api/analyses/:id", async (req, res) => {
 
-  const id = Number(req.params.id);
+  const id =
+    Number(req.params.id);
 
-  if (!Number.isInteger(id) || id <= 0) {
+
+  if (
+    !Number.isInteger(id) ||
+    id <= 0
+  ) {
+
     return res.status(400).json({
+
       success: false,
-      message: "A valid analysis ID is required."
+
+      message:
+        "A valid analysis ID is required."
+
     });
+
   }
+
 
   try {
 
     const result = await pool.query(
+
       "SELECT * FROM analyses WHERE id = $1",
+
       [id]
+
     );
 
+
     if (result.rowCount === 0) {
+
       return res.status(404).json({
+
         success: false,
-        message: "Analysis not found."
+
+        message:
+          "Analysis not found."
+
       });
+
     }
 
+
     res.json({
+
       success: true,
-      analysis: result.rows[0]
+
+      analysis:
+        result.rows[0]
+
     });
 
   } catch (error) {
 
-    console.error("Could not load analysis:", error);
+    console.error(
+      "Could not load analysis:",
+      error
+    );
+
 
     res.status(500).json({
+
       success: false,
-      message: "Could not load this analysis."
+
+      message:
+        "Could not load this analysis."
+
     });
 
   }
@@ -348,12 +400,13 @@ app.post(
 
 
       // =================================================
-      // AI SEMANTIC ANALYSIS
+      // AI SEMANTIC / NLP ANALYSIS
       // =================================================
 
       let semanticScore = 0;
 
 
+      // Existing AI analysis structure
       let aiAnalysis = {
 
         strengths: [],
@@ -365,6 +418,16 @@ app.post(
         interviewQuestions: []
 
       };
+
+
+      // New NLP requirement-level analysis
+      let matchedRequirements = [];
+
+      let partialMatches = [];
+
+      let improvementAreas = [];
+
+      let nlpRecommendations = [];
 
 
       try {
@@ -408,11 +471,31 @@ app.post(
         // ------------------------------------------------
 
         semanticScore =
-          aiResponse.data.semanticScore;
+          aiResponse.data.semanticScore || 0;
 
 
         // ------------------------------------------------
-        // Get AI generated analysis
+        // Get NEW NLP requirement analysis
+        // ------------------------------------------------
+
+        matchedRequirements =
+          aiResponse.data.matchedRequirements || [];
+
+
+        partialMatches =
+          aiResponse.data.partialMatches || [];
+
+
+        improvementAreas =
+          aiResponse.data.improvementAreas || [];
+
+
+        nlpRecommendations =
+          aiResponse.data.recommendations || [];
+
+
+        // ------------------------------------------------
+        // Get existing AI generated analysis
         // ------------------------------------------------
 
         if (
@@ -425,9 +508,57 @@ app.post(
         }
 
 
+        // ------------------------------------------------
+        // Console output
+        // ------------------------------------------------
+
         console.log(
           "AI Semantic Score:",
           semanticScore + "%"
+        );
+
+
+        console.log("");
+
+        console.log(
+          "Matched Requirements:"
+        );
+
+        console.log(
+          matchedRequirements
+        );
+
+
+        console.log("");
+
+        console.log(
+          "Partial Matches:"
+        );
+
+        console.log(
+          partialMatches
+        );
+
+
+        console.log("");
+
+        console.log(
+          "Improvement Areas:"
+        );
+
+        console.log(
+          improvementAreas
+        );
+
+
+        console.log("");
+
+        console.log(
+          "NLP Recommendations:"
+        );
+
+        console.log(
+          nlpRecommendations
         );
 
 
@@ -531,7 +662,7 @@ app.post(
 
 
       // =================================================
-      // ADD AI DATA TO ANALYSIS
+      // ADD AI / NLP DATA TO ANALYSIS
       // =================================================
 
       analysis.semanticScore =
@@ -540,6 +671,24 @@ app.post(
 
       analysis.aiAnalysis =
         aiAnalysis;
+
+
+      // New NLP fields
+
+      analysis.matchedRequirements =
+        matchedRequirements;
+
+
+      analysis.partialMatches =
+        partialMatches;
+
+
+      analysis.improvementAreas =
+        improvementAreas;
+
+
+      analysis.nlpRecommendations =
+        nlpRecommendations;
 
 
       // -------------------------------------------------
@@ -671,6 +820,66 @@ app.post(
       console.log("");
 
       console.log(
+        "NLP MATCHED REQUIREMENTS:"
+      );
+
+      console.log(
+        JSON.stringify(
+          analysis.matchedRequirements,
+          null,
+          2
+        )
+      );
+
+
+      console.log("");
+
+      console.log(
+        "NLP PARTIAL MATCHES:"
+      );
+
+      console.log(
+        JSON.stringify(
+          analysis.partialMatches,
+          null,
+          2
+        )
+      );
+
+
+      console.log("");
+
+      console.log(
+        "NLP IMPROVEMENT AREAS:"
+      );
+
+      console.log(
+        JSON.stringify(
+          analysis.improvementAreas,
+          null,
+          2
+        )
+      );
+
+
+      console.log("");
+
+      console.log(
+        "NLP RECOMMENDATIONS:"
+      );
+
+      console.log(
+        JSON.stringify(
+          analysis.nlpRecommendations,
+          null,
+          2
+        )
+      );
+
+
+      console.log("");
+
+      console.log(
         "AI ANALYSIS:"
       );
 
@@ -692,35 +901,87 @@ app.post(
       // SAVE ANALYSIS HISTORY
       // =================================================
 
-      const savedAnalysis = await pool.query(
-        `INSERT INTO analyses (
-          resume_name, job_description, resume_skills, job_skills,
-          matched_skills, missing_skills, skill_score, keyword_score,
-          semantic_score, education_score, experience_score, final_score,
-          recommendations
-        ) VALUES (
-          $1, $2, $3::jsonb, $4::jsonb, $5::jsonb, $6::jsonb,
-          $7, $8, $9, $10, $11, $12, $13::jsonb
-        ) RETURNING id, created_at`,
-        [
-          req.file.originalname,
-          jobDescription,
-          JSON.stringify(analysis.resumeSkills),
-          JSON.stringify(analysis.jobSkills),
-          JSON.stringify(analysis.matchedSkills),
-          JSON.stringify(analysis.missingSkills),
-          analysis.skillScore,
-          analysis.keywordScore,
-          analysis.semanticScore,
-          analysis.educationScore,
-          analysis.experienceScore,
-          analysis.finalScore,
-          JSON.stringify([
-            ...analysis.recommendations,
-            ...aiAnalysis.recommendations
-          ])
-        ]
-      );
+      const savedAnalysis =
+        await pool.query(
+
+          `INSERT INTO analyses (
+            resume_name,
+            job_description,
+            resume_skills,
+            job_skills,
+            matched_skills,
+            missing_skills,
+            skill_score,
+            keyword_score,
+            semantic_score,
+            education_score,
+            experience_score,
+            final_score,
+            recommendations
+          ) VALUES (
+            $1,
+            $2,
+            $3::jsonb,
+            $4::jsonb,
+            $5::jsonb,
+            $6::jsonb,
+            $7,
+            $8,
+            $9,
+            $10,
+            $11,
+            $12,
+            $13::jsonb
+          )
+          RETURNING id, created_at`,
+
+          [
+
+            req.file.originalname,
+
+            jobDescription,
+
+            JSON.stringify(
+              analysis.resumeSkills
+            ),
+
+            JSON.stringify(
+              analysis.jobSkills
+            ),
+
+            JSON.stringify(
+              analysis.matchedSkills
+            ),
+
+            JSON.stringify(
+              analysis.missingSkills
+            ),
+
+            analysis.skillScore,
+
+            analysis.keywordScore,
+
+            analysis.semanticScore,
+
+            analysis.educationScore,
+
+            analysis.experienceScore,
+
+            analysis.finalScore,
+
+            JSON.stringify([
+
+              ...analysis.recommendations,
+
+              ...nlpRecommendations,
+
+              ...aiAnalysis.recommendations
+
+            ])
+
+          ]
+
+        );
 
 
       // =================================================
@@ -734,7 +995,8 @@ app.post(
         message:
           "Resume analyzed successfully!",
 
-        analysisId: savedAnalysis.rows[0].id,
+        analysisId:
+          savedAnalysis.rows[0].id,
 
 
         // ------------------------------------------------
@@ -783,7 +1045,19 @@ app.post(
           ...analysis,
 
           aiAnalysis:
-            aiAnalysis
+            aiAnalysis,
+
+          matchedRequirements:
+            matchedRequirements,
+
+          partialMatches:
+            partialMatches,
+
+          improvementAreas:
+            improvementAreas,
+
+          nlpRecommendations:
+            nlpRecommendations
 
         }
 
@@ -835,6 +1109,7 @@ app.post(
 // =====================================================
 
 app.use(
+
   (error, req, res, next) => {
 
     console.error(
@@ -854,6 +1129,7 @@ app.use(
     });
 
   }
+
 );
 
 
