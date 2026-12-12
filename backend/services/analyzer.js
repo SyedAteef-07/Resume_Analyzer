@@ -36,507 +36,90 @@ const SKILLS = [
   "Algorithms"
 ];
 
-// =====================================
-// Extract skills
-// =====================================
+const educationTerms = [
+  "bachelor", "b.e", "b.tech", "btech", "master", "m.e", "m.tech", "degree",
+  "computer science", "engineering",
+];
+const experienceTerms = [
+  "internship", "intern", "experience", "project", "developer", "software",
+  "application", "web development", "mobile development",
+];
+const stopWords = new Set([
+  "this", "that", "with", "from", "your", "have", "will", "into", "about", "they",
+  "their", "there", "which", "using", "looking", "knowledge", "experience",
+  "years", "work", "working", "developer", "development",
+]);
+
+function termPatterns(terms) {
+  return terms.map(term => {
+    const literal = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return [term, new RegExp(`(?:^|[^\\p{L}\\p{N}_+#])${literal}(?=$|[^\\p{L}\\p{N}_+#])`, "iu")];
+  });
+}
+
+const skills = termPatterns(SKILLS);
+const education = termPatterns(educationTerms);
+const experience = termPatterns(experienceTerms);
+
+function matchingTerms(text, patterns) {
+  return patterns.filter(([, pattern]) => pattern.test(text)).map(([term]) => term);
+}
 
 function extractSkills(text) {
-
-  const foundSkills = [];
-
-  const lowerText = text.toLowerCase();
-
-  for (const skill of SKILLS) {
-
-    if (lowerText.includes(skill.toLowerCase())) {
-      foundSkills.push(skill);
-    }
-
-  }
-
-  return foundSkills;
+  return matchingTerms(text, skills);
 }
-
-
-// =====================================
-// Extract important keywords
-// =====================================
 
 function extractKeywords(text) {
-
-  const words = text
-    .toLowerCase()
-    .replace(/[^\w\s]/g, "")
-    .split(/\s+/)
-    .filter(word => word.length >= 4);
-
-  const stopWords = new Set([
-    "this",
-    "that",
-    "with",
-    "from",
-    "your",
-    "have",
-    "will",
-    "into",
-    "about",
-    "they",
-    "their",
-    "there",
-    "which",
-    "using",
-    "looking",
-    "knowledge",
-    "experience",
-    "years",
-    "work",
-    "working",
-    "developer",
-    "development"
-  ]);
-
-  return [
-    ...new Set(
-      words.filter(word => !stopWords.has(word))
-    )
-  ];
-
+  return [...new Set((text.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) || [])
+    .filter(word => !stopWords.has(word)))];
 }
 
-
-// =====================================
-// Keyword Match
-// =====================================
-
-function calculateKeywordScore(
-  resumeText,
-  jobDescription
-) {
-
-  const resumeKeywords =
-    extractKeywords(resumeText);
-
-  const jobKeywords =
-    extractKeywords(jobDescription);
-
-  if (jobKeywords.length === 0) {
-    return 0;
-  }
-
-  const matchedKeywords =
-    jobKeywords.filter(keyword =>
-      resumeKeywords.includes(keyword)
-    );
-
-  return Math.round(
-    (matchedKeywords.length /
-      jobKeywords.length) * 100
-  );
-
+function coverage(found, total) {
+  return total ? Math.round(100 * found / total) : null;
 }
 
-
-// =====================================
-// Education Match
-// =====================================
-
-function calculateEducationScore(
-  resumeText,
-  jobDescription
-) {
-
-  const resume =
-    resumeText.toLowerCase();
-
-  const job =
-    jobDescription.toLowerCase();
-
-  const educationKeywords = [
-    "bachelor",
-    "b.e",
-    "be",
-    "b.tech",
-    "btech",
-    "master",
-    "m.e",
-    "m.tech",
-    "degree",
-    "computer science",
-    "engineering"
-  ];
-
-  const requiredEducation =
-    educationKeywords.filter(keyword =>
-      job.includes(keyword)
-    );
-
-  if (requiredEducation.length === 0) {
-    return 100;
-  }
-
-  const matchedEducation =
-    requiredEducation.filter(keyword =>
-      resume.includes(keyword)
-    );
-
-  return Math.round(
-    (matchedEducation.length /
-      requiredEducation.length) * 100
-  );
-
+function termScore(resume, job, patterns) {
+  const required = patterns.filter(([, pattern]) => pattern.test(job));
+  return coverage(matchingTerms(resume, required).length, required.length);
 }
 
+function analyzeResume(resumeText, jobDescription) {
+  const resumeSkills = extractSkills(resumeText);
+  const jobSkills = extractSkills(jobDescription);
+  const matchedSkills = jobSkills.filter(skill => resumeSkills.includes(skill));
+  const missingSkills = jobSkills.filter(skill => !resumeSkills.includes(skill));
+  const resumeKeywords = new Set(extractKeywords(resumeText));
+  const jobKeywords = extractKeywords(jobDescription);
 
-// =====================================
-// Experience Match
-// =====================================
-
-function calculateExperienceScore(
-  resumeText,
-  jobDescription
-) {
-
-  const resume =
-    resumeText.toLowerCase();
-
-  const job =
-    jobDescription.toLowerCase();
-
-  const experienceKeywords = [
-    "internship",
-    "intern",
-    "experience",
-    "project",
-    "developer",
-    "software",
-    "application",
-    "web development",
-    "mobile development"
-  ];
-
-  const requiredExperience =
-    experienceKeywords.filter(keyword =>
-      job.includes(keyword)
-    );
-
-  if (requiredExperience.length === 0) {
-    return 100;
-  }
-
-  const matchedExperience =
-    requiredExperience.filter(keyword =>
-      resume.includes(keyword)
-    );
-
-  return Math.round(
-    (matchedExperience.length /
-      requiredExperience.length) * 100
-  );
-
-}
-
-
-// =====================================
-// Generate Recommendations
-// =====================================
-
-function generateRecommendations(
-  resumeText,
-  jobDescription,
-  analysis
-) {
+  const skillScore = coverage(matchedSkills.length, jobSkills.length);
+  const keywordScore = coverage(jobKeywords.filter(word => resumeKeywords.has(word)).length, jobKeywords.length);
+  const educationScore = termScore(resumeText, jobDescription, education);
+  const experienceScore = termScore(resumeText, jobDescription, experience);
+  const metrics = [[skillScore, 50], [keywordScore, 20], [educationScore, 15], [experienceScore, 15]]
+    .filter(([score]) => score !== null);
+  const totalWeight = metrics.reduce((sum, [, weight]) => sum + weight, 0);
+  const finalScore = totalWeight
+    ? Math.round(metrics.reduce((sum, [score, weight]) => sum + score * weight, 0) / totalWeight)
+    : 0;
 
   const recommendations = [];
-
-  // -----------------------------------
-  // Missing skills
-  // -----------------------------------
-
-  if (analysis.missingSkills.length > 0) {
-
-    const missing =
-      analysis.missingSkills.slice(0, 5);
-
-    recommendations.push(
-      `Consider adding relevant experience with ${missing.join(", ")} if you have actually worked with these technologies.`
-    );
-
-  } else {
-
-    recommendations.push(
-      "Your resume contains the major technical skills identified in the job description."
-    );
-
+  if (missingSkills.length) {
+    recommendations.push(`If you have used ${missingSkills.slice(0, 5).join(", ")}, show where and how you used them.`);
+  }
+  if (keywordScore !== null && keywordScore < 60) {
+    recommendations.push("Review the job posting for terminology that accurately describes your experience and use it where it fits.");
+  }
+  if (educationScore !== null && educationScore < 70) {
+    recommendations.push("Make relevant degrees or qualifications easy to find if you hold them.");
+  }
+  if (experienceScore !== null && experienceScore < 70) {
+    recommendations.push("Include examples from work, internships, or projects that address the responsibilities in the posting.");
   }
 
-
-  // -----------------------------------
-  // Skill score
-  // -----------------------------------
-
-  if (analysis.skillScore < 50) {
-
-    recommendations.push(
-      "Your technical skill match is relatively low. Highlight relevant programming languages, frameworks, databases, and tools that you genuinely know."
-    );
-
-  } else if (analysis.skillScore < 80) {
-
-    recommendations.push(
-      "Your technical skill match is good, but adding more relevant skills from the job description could improve your ATS score."
-    );
-
-  } else {
-
-    recommendations.push(
-      "Your technical skills align strongly with the requirements of this position."
-    );
-
-  }
-
-
-  // -----------------------------------
-  // Keyword score
-  // -----------------------------------
-
-  if (analysis.keywordScore < 50) {
-
-    recommendations.push(
-      "Your keyword match is low. Tailor your resume wording to the job description and naturally include relevant terminology that accurately describes your experience."
-    );
-
-  } else if (analysis.keywordScore < 80) {
-
-    recommendations.push(
-      "Your resume has a reasonable keyword match. Review the job description and include additional relevant terminology where appropriate."
-    );
-
-  } else {
-
-    recommendations.push(
-      "Your resume contains a strong number of relevant keywords for this position."
-    );
-
-  }
-
-
-  // -----------------------------------
-  // Education score
-  // -----------------------------------
-
-  if (analysis.educationScore < 70) {
-
-    recommendations.push(
-      "Make sure your relevant degree, specialization, and educational qualifications are clearly visible in your resume."
-    );
-
-  }
-
-
-  // -----------------------------------
-  // Experience score
-  // -----------------------------------
-
-  if (analysis.experienceScore < 70) {
-
-    recommendations.push(
-      "Highlight relevant internships, academic projects, personal projects, and practical development experience."
-    );
-
-  }
-
-
-  // -----------------------------------
-  // Resume length/content
-  // -----------------------------------
-
-  const resumeLength =
-    resumeText.trim().length;
-
-  if (resumeLength < 500) {
-
-    recommendations.push(
-      "Your extracted resume content appears short. Make sure important projects, technical skills, education, and experience are included."
-    );
-
-  }
-
-
-  // -----------------------------------
-  // Final score
-  // -----------------------------------
-
-  if (analysis.finalScore < 50) {
-
-    recommendations.push(
-      "Your overall ATS score is low. Consider tailoring your resume specifically for this position rather than using a generic resume."
-    );
-
-  } else if (analysis.finalScore < 75) {
-
-    recommendations.push(
-      "Your resume is a reasonable match. Tailoring the content to the specific job description could improve your chances of passing ATS screening."
-    );
-
-  } else {
-
-    recommendations.push(
-      "Your resume is strongly aligned with this position. Keep the content focused and make sure your strongest achievements are easy to find."
-    );
-
-  }
-
-
-  return recommendations;
-
-}
-
-
-// =====================================
-// Main ATS Analyzer
-// =====================================
-
-function analyzeResume(
-  resumeText,
-  jobDescription
-) {
-
-  // -------------------------------
-  // Skills
-  // -------------------------------
-
-  const resumeSkills =
-    extractSkills(resumeText);
-
-  const jobSkills =
-    extractSkills(jobDescription);
-
-  const matchedSkills =
-    jobSkills.filter(skill =>
-      resumeSkills.includes(skill)
-    );
-
-  const missingSkills =
-    jobSkills.filter(skill =>
-      !resumeSkills.includes(skill)
-    );
-
-
-  let skillScore = 0;
-
-  if (jobSkills.length > 0) {
-
-    skillScore = Math.round(
-      (matchedSkills.length /
-        jobSkills.length) * 100
-    );
-
-  }
-
-
-  // -------------------------------
-  // Keywords
-  // -------------------------------
-
-  const keywordScore =
-    calculateKeywordScore(
-      resumeText,
-      jobDescription
-    );
-
-
-  // -------------------------------
-  // Education
-  // -------------------------------
-
-  const educationScore =
-    calculateEducationScore(
-      resumeText,
-      jobDescription
-    );
-
-
-  // -------------------------------
-  // Experience
-  // -------------------------------
-
-  const experienceScore =
-    calculateExperienceScore(
-      resumeText,
-      jobDescription
-    );
-
-
-  // -------------------------------
-  // Final ATS Score
-  // -------------------------------
-
-  const finalScore =
-    Math.round(
-
-      skillScore * 0.50 +
-
-      keywordScore * 0.20 +
-
-      educationScore * 0.15 +
-
-      experienceScore * 0.15
-
-    );
-
-
-  // -------------------------------
-  // Create initial analysis
-  // -------------------------------
-
-  const analysis = {
-
-    resumeSkills,
-
-    jobSkills,
-
-    matchedSkills,
-
-    missingSkills,
-
-    skillScore,
-
-    keywordScore,
-
-    educationScore,
-
-    experienceScore,
-
-    finalScore
-
+  return {
+    resumeSkills, jobSkills, matchedSkills, missingSkills, skillScore, keywordScore,
+    educationScore, experienceScore, finalScore, recommendations,
   };
-
-
-  // -------------------------------
-  // Generate recommendations
-  // -------------------------------
-
-  const recommendations =
-    generateRecommendations(
-      resumeText,
-      jobDescription,
-      analysis
-    );
-
-
-  analysis.recommendations =
-    recommendations;
-
-
-  return analysis;
-
 }
 
-
-module.exports = {
-
-  extractSkills,
-
-  analyzeResume
-
-};
+module.exports = { extractSkills, analyzeResume };

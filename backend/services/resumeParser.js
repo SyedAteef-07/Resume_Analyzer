@@ -1,47 +1,24 @@
-const fs = require("fs");
 const mammoth = require("mammoth");
 const { PDFParse } = require("pdf-parse");
 
-async function extractResumeText(filePath, mimeType) {
-  try {
-    // =============================
-    // PDF FILE
-    // =============================
-    if (mimeType === "application/pdf") {
-      const fileBuffer = fs.readFileSync(filePath);
+const PDF = "application/pdf";
+const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
-      const parser = new PDFParse({
-        data: fileBuffer,
-      });
-
-      const result = await parser.getText();
-
+async function extractResumeText(buffer, type) {
+  if (type === PDF && buffer.subarray(0, 1024).includes("%PDF-")) {
+    const parser = new PDFParse({ data: new Uint8Array(buffer) });
+    try {
+      return (await parser.getText()).text;
+    } finally {
       await parser.destroy();
-
-      return result.text;
     }
-
-    // =============================
-    // DOCX FILE
-    // =============================
-    if (
-      mimeType ===
-      "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-    ) {
-      const result = await mammoth.extractRawText({
-        path: filePath,
-      });
-
-      return result.value;
-    }
-
-    throw new Error("Unsupported file type.");
-  } catch (error) {
-    console.error("Resume extraction error:", error);
-    throw error;
   }
+
+  if (type === DOCX && buffer.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 3, 4]))) {
+    return (await mammoth.extractRawText({ buffer })).value;
+  }
+
+  throw new Error("Unsupported resume format");
 }
 
-module.exports = {
-  extractResumeText,
-};
+module.exports = { extractResumeText, PDF, DOCX };

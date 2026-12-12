@@ -1,511 +1,82 @@
-from fastapi import FastAPI
-from pydantic import BaseModel
-from sentence_transformers import SentenceTransformer
-from sklearn.metrics.pairwise import cosine_similarity
 import re
+from threading import BoundedSemaphore
 
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field
+from sentence_transformers import SentenceTransformer
 
-# ==========================================
-# FastAPI Application
-# ==========================================
+app = FastAPI(title="Resume Semantic Comparison")
+model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
+inference_slot = BoundedSemaphore(1)
 
-app = FastAPI(
-    title="AI Resume Analyzer Service",
-    version="2.0"
-)
-
-
-# ==========================================
-# Load AI Model
-# ==========================================
-
-print("========================================")
-print("Loading AI model...")
-print("========================================")
-
-model = SentenceTransformer(
-    "sentence-transformers/all-MiniLM-L6-v2"
-)
-
-print("AI model loaded successfully!")
-print("========================================")
-
-
-# ==========================================
-# Request Model
-# ==========================================
 
 class AnalysisRequest(BaseModel):
-
-    resumeText: str
-
-    jobDescription: str
+    resumeText: str = Field(min_length=20, max_length=60000)
+    jobDescription: str = Field(min_length=30, max_length=12000)
 
 
-# ==========================================
-# Health Check
-# ==========================================
+def passages(text, limit):
+    chunks = []
+    for line in re.split(r"[\r\n•]+", text):
+        line = re.sub(r"^\s*(?:[-*–—]\s*|\d+[.)]\s+)", "", line)
+        for sentence in re.split(r"(?<=[.!?])\s+(?=[A-Z])", line):
+            words = sentence.split()
+            for start in range(0, len(words), 64):
+                passage = " ".join(words[start:start + 64])
+                if len(passage) >= 12 and len(passage.split()) >= 2:
+                    chunks.append(passage)
+    return list(dict.fromkeys(chunks))[:limit]
+
 
 @app.get("/")
-def home():
+def health():
+    return {"success": True}
 
-    return {
-        "success": True,
-        "message": "AI Resume Analyzer service is running!"
-    }
-
-
-# ==========================================
-# Split Text Into Sentences
-# ==========================================
-
-def split_into_sentences(text):
-
-    text = re.sub(r"\s+", " ", text)
-
-    sentences = re.split(
-        r"(?<=[.!?])\s+",
-        text
-    )
-
-    sentences = [
-        sentence.strip()
-        for sentence in sentences
-        if len(sentence.strip()) > 20
-    ]
-
-    return sentences
-
-
-# ==========================================
-# Extract Job Requirements
-# ==========================================
-
-def extract_requirements(job_description):
-
-    lines = job_description.split("\n")
-
-    requirements = []
-
-    for line in lines:
-
-        line = line.strip()
-
-        line = re.sub(
-            r"^[\-\•\*\d\.\)\s]+",
-            "",
-            line
-        ).strip()
-
-        if len(line) >= 20:
-
-            requirements.append(line)
-
-    # If job description isn't formatted
-    # using separate lines, use sentences
-
-    if len(requirements) < 2:
-
-        requirements = split_into_sentences(
-            job_description
-        )
-
-    # Remove duplicates
-
-    unique_requirements = []
-
-    for requirement in requirements:
-
-        if requirement not in unique_requirements:
-
-            unique_requirements.append(
-                requirement
-            )
-
-    return unique_requirements
-
-
-# ==========================================
-# Semantic Requirement Analysis
-# ==========================================
-
-def semantic_requirement_analysis(
-    resume_text,
-    job_description
-):
-
-    resume_sentences = split_into_sentences(
-        resume_text
-    )
-
-    requirements = extract_requirements(
-        job_description
-    )
-
-    # No resume sentences
-
-    if not resume_sentences:
-
-        return {
-            "semanticScore": 0,
-            "matchedRequirements": [],
-            "partialMatches": [],
-            "improvementAreas": [],
-            "recommendations": []
-        }
-
-    # No job requirements
-
-    if not requirements:
-
-        return {
-            "semanticScore": 0,
-            "matchedRequirements": [],
-            "partialMatches": [],
-            "improvementAreas": [],
-            "recommendations": []
-        }
-
-
-    # ======================================
-    # Generate Embeddings
-    # ======================================
-
-    resume_embeddings = model.encode(
-        resume_sentences
-    )
-
-    requirement_embeddings = model.encode(
-        requirements
-    )
-
-
-    matched_requirements = []
-
-    partial_matches = []
-
-    improvement_areas = []
-
-    similarity_scores = []
-
-
-    # ======================================
-    # Compare Requirements With Resume
-    # ======================================
-
-    for index, requirement in enumerate(
-        requirements
-    ):
-
-        requirement_embedding = (
-            requirement_embeddings[index]
-        )
-
-        similarities = cosine_similarity(
-            [requirement_embedding],
-            resume_embeddings
-        )[0]
-
-        best_index = similarities.argmax()
-
-        best_score = float(
-            similarities[best_index]
-        )
-
-        similarity_scores.append(
-            best_score
-        )
-
-
-        # ==================================
-        # Strong Match
-        # ==================================
-
-        if best_score >= 0.65:
-
-            matched_requirements.append({
-
-                "requirement": requirement,
-
-                "resumeEvidence":
-                    resume_sentences[best_index],
-
-                "similarity":
-                    round(best_score * 100)
-
-            })
-
-
-        # ==================================
-        # Partial Match
-        # ==================================
-
-        elif best_score >= 0.45:
-
-            partial_matches.append({
-
-                "requirement": requirement,
-
-                "resumeEvidence":
-                    resume_sentences[best_index],
-
-                "similarity":
-                    round(best_score * 100)
-
-            })
-
-
-        # ==================================
-        # Weak / Missing
-        # ==================================
-
-        else:
-
-            improvement_areas.append(
-                requirement
-            )
-
-
-    # ======================================
-    # Calculate Semantic Score
-    # ======================================
-
-    if similarity_scores:
-
-        semantic_score = round(
-            (
-                sum(similarity_scores)
-                /
-                len(similarity_scores)
-            ) * 100
-        )
-
-    else:
-
-        semantic_score = 0
-
-
-    semantic_score = max(
-        0,
-        min(100, semantic_score)
-    )
-
-
-    # ======================================
-    # Recommendations
-    # ======================================
-
-    recommendations = []
-
-
-    if improvement_areas:
-
-        recommendations.append(
-            "Consider addressing the following "
-            "job requirements in your resume if "
-            "you have relevant experience: "
-            + ", ".join(improvement_areas[:5])
-        )
-
-
-    if partial_matches:
-
-        recommendations.append(
-            "Some requirements are only partially "
-            "represented in your resume. Consider "
-            "adding more specific project or "
-            "experience details where applicable."
-        )
-
-
-    if semantic_score < 60:
-
-        recommendations.append(
-            "Your resume has limited semantic "
-            "alignment with this job description. "
-            "Consider tailoring your project and "
-            "experience descriptions to better "
-            "reflect the responsibilities of the role."
-        )
-
-    elif semantic_score < 80:
-
-        recommendations.append(
-            "Your resume shows reasonable semantic "
-            "alignment. Adding more specific "
-            "evidence of relevant experience could "
-            "improve the match."
-        )
-
-    else:
-
-        recommendations.append(
-            "Your resume demonstrates strong "
-            "semantic alignment with the job "
-            "description."
-        )
-
-
-    # ======================================
-    # Return Result
-    # ======================================
-
-    return {
-
-        "semanticScore":
-            semantic_score,
-
-        "matchedRequirements":
-            matched_requirements,
-
-        "partialMatches":
-            partial_matches,
-
-        "improvementAreas":
-            improvement_areas,
-
-        "recommendations":
-            recommendations
-
-    }
-
-
-# ==========================================
-# Analyze Endpoint
-# ==========================================
 
 @app.post("/analyze")
 def analyze(request: AnalysisRequest):
+    resume = passages(request.resumeText, 250)
+    requirements = passages(request.jobDescription, 100)
+    if not resume or not requirements:
+        raise HTTPException(status_code=422, detail="Insufficient text for semantic comparison.")
+    if not inference_slot.acquire(blocking=False):
+        raise HTTPException(status_code=503, detail="Semantic comparison is busy.")
 
-    print("")
-    print("========================================")
-    print("NEW NLP ANALYSIS REQUEST")
-    print("========================================")
+    try:
+        embeddings = model.encode(resume + requirements, normalize_embeddings=True)
+    finally:
+        inference_slot.release()
 
+    similarities = embeddings[len(resume):] @ embeddings[:len(resume)].T
+    strong, partial, gaps, scores = [], [], [], []
 
-    result = semantic_requirement_analysis(
+    for requirement, row in zip(requirements, similarities):
+        index = row.argmax()
+        score = float(row[index])
+        scores.append(max(0, min(1, score)))
+        evidence = {
+            "requirement": requirement,
+            "resumeEvidence": resume[index],
+            "similarity": round(score * 100),
+        }
+        if score >= 0.65:
+            strong.append(evidence)
+        elif score >= 0.45:
+            partial.append(evidence)
+        else:
+            gaps.append(requirement)
 
-        request.resumeText,
-
-        request.jobDescription
-
-    )
-
-
-    # ======================================
-    # Console Output
-    # ======================================
-
-    print("")
-    print("----------------------------------------")
-    print("SEMANTIC SCORE")
-    print("----------------------------------------")
-
-    print(
-        result["semanticScore"],
-        "%"
-    )
-
-
-    print("")
-    print("----------------------------------------")
-    print("MATCHED REQUIREMENTS")
-    print("----------------------------------------")
-
-    for item in result["matchedRequirements"]:
-
-        print(
-            "✓",
-            item["requirement"]
-        )
-
-        print(
-            "  Evidence:",
-            item["resumeEvidence"]
-        )
-
-        print(
-            "  Similarity:",
-            item["similarity"],
-            "%"
-        )
-
-
-    print("")
-    print("----------------------------------------")
-    print("PARTIAL MATCHES")
-    print("----------------------------------------")
-
-    for item in result["partialMatches"]:
-
-        print(
-            "~",
-            item["requirement"]
-        )
-
-        print(
-            "  Evidence:",
-            item["resumeEvidence"]
-        )
-
-        print(
-            "  Similarity:",
-            item["similarity"],
-            "%"
-        )
-
-
-    print("")
-    print("----------------------------------------")
-    print("IMPROVEMENT AREAS")
-    print("----------------------------------------")
-
-    for item in result["improvementAreas"]:
-
-        print(
-            "⚠",
-            item
-        )
-
-
-    print("")
-    print("----------------------------------------")
-    print("RECOMMENDATIONS")
-    print("----------------------------------------")
-
-    for item in result["recommendations"]:
-
-        print(
-            "•",
-            item
-        )
-
-
-    print("")
-    print("========================================")
-
-
-    # ======================================
-    # API Response
-    # ======================================
+    recommendations = []
+    if gaps:
+        recommendations.append("Review the job text with limited evidence. Add specific examples where you have relevant experience.")
+    if partial:
+        recommendations.append("Strengthen partial matches by describing what you did, the tools you used, and the outcome.")
 
     return {
-
         "success": True,
-
-        "semanticScore":
-            result["semanticScore"],
-
-        "matchedRequirements":
-            result["matchedRequirements"],
-
-        "partialMatches":
-            result["partialMatches"],
-
-        "improvementAreas":
-            result["improvementAreas"],
-
-        "recommendations":
-            result["recommendations"]
-
-    }    
+        "semanticScore": round(100 * sum(scores) / len(scores)),
+        "matchedRequirements": strong,
+        "partialMatches": partial,
+        "improvementAreas": gaps,
+        "recommendations": recommendations,
+    }
