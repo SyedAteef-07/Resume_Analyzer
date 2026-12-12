@@ -1,4 +1,5 @@
-const maxUploadBytes = 6 * 1024 * 1024;
+// Allow the 5 MiB resume plus multipart headers and the 12,000 character job description.
+const maxUploadBytes = 6 * 1024 * 1024 + 128 * 1024;
 
 async function forward(request: Request, { params }: RouteContext<"/api/[...path]">) {
   const { path } = await params;
